@@ -10,6 +10,7 @@ from data_preprocessing import preprocess_data
 from visualization import plot_risk_gauge, plot_feature_importance, plot_risk_distribution
 from educational_resources import display_educational_resources, get_recommendations
 from utils import save_data, load_data, create_example_dataset
+from analytics_dashboard import create_analytics_dashboard, get_time_series_projection
 
 # Set page configuration
 st.set_page_config(
@@ -30,6 +31,10 @@ if 'preprocessor' not in st.session_state:
     st.session_state.preprocessor = None
 if 'feature_importance' not in st.session_state:
     st.session_state.feature_importance = None
+if 'user_data' not in st.session_state:
+    st.session_state.user_data = None
+if 'assessment_history' not in st.session_state:
+    st.session_state.assessment_history = []
 
 # Main page header
 st.title("Game Addiction Risk Predictor")
@@ -39,7 +44,7 @@ Complete the questionnaire below or upload existing data to get an assessment.
 """)
 
 # Create main tabs
-tab1, tab2, tab3, tab4 = st.tabs(["Predict Your Risk", "Train Model", "About Gaming Addiction", "Resources"])
+tab1, tab2, tab3, tab4, tab5 = st.tabs(["Predict Your Risk", "Analytics Dashboard", "Train Model", "About Gaming Addiction", "Resources"])
 
 with tab1:
     st.header("Gaming Behavior Assessment")
@@ -114,6 +119,9 @@ with tab1:
                 user_data, st.session_state.model, st.session_state.preprocessor, st.session_state.feature_importance
             )
             
+            # Save user data for the analytics dashboard
+            st.session_state.user_data = user_data
+            
             # Display results
             st.subheader("Your Gaming Addiction Risk Assessment")
             
@@ -135,6 +143,240 @@ with tab1:
                 st.write(f"- {rec}")
 
 with tab2:
+    st.header("Analytics Dashboard")
+    
+    # Check if user has completed an assessment
+    if st.session_state.user_data is None:
+        st.info("Complete an assessment in the 'Predict Your Risk' tab to view detailed analytics.")
+        
+        if st.button("Use Sample Data for Demo"):
+            # Create sample user data for demonstration purposes
+            sample_user_data = pd.DataFrame({
+                'Age': [25],
+                'Gender': ['Male'],
+                'DailyGamingHours': [3.5],
+                'WeeklyGamingHours': [24.5], 
+                'LateNightGaming': [3],
+                'NeglectResponsibilities': [4],
+                'SocialLifeImpact': [5],
+                'PhysicalActivity': [2.0],
+                'SleepHours': [6.5],
+                'MoodSwings': [6],
+                'GamingTypes': ["FPS, RPG, MMO"],
+                'InGamePurchases': [75]
+            })
+            
+            st.session_state.user_data = sample_user_data
+            
+            # Generate sample data for population comparison
+            example_data = create_example_dataset(n_samples=200)
+            st.session_state.training_data = example_data
+            
+            st.success("Sample data loaded for demonstration purposes.")
+            st.rerun()
+    else:
+        # Create analytics dashboard with user data and population data
+        create_analytics_dashboard(user_data=st.session_state.user_data, sample_data=st.session_state.training_data)
+        
+        # Add future risk projection if available
+        projection_data = get_time_series_projection(st.session_state.user_data)
+        
+        if projection_data is not None:
+            st.subheader("Future Risk Projection")
+            st.write("How your risk level may change in the coming month (based on current habits)")
+            
+            # Split data into historical and future
+            historical = projection_data[projection_data['Type'] == 'Historical']
+            future = projection_data[projection_data['Type'] == 'Projected']
+            
+            # Create projection chart
+            fig = px.line(projection_data, x='Date', y='Risk', 
+                        color='Type',
+                        title="Gaming Addiction Risk Projection",
+                        labels={'Risk': 'Risk Score (0-100)'},
+                        color_discrete_map={'Historical': 'blue', 'Projected': 'red'})
+            
+            # Add today marker
+            today_idx = 15  # The 16th index in our data represents today
+            today_data = projection_data.iloc[today_idx]
+            
+            fig.add_vline(x=today_data['Date'], line_dash="dash", line_color="green")
+            fig.add_annotation(
+                x=today_data['Date'],
+                y=max(projection_data['Risk']) * 0.9,
+                text="Today",
+                showarrow=False,
+                font=dict(color="green", size=12)
+            )
+            
+            st.plotly_chart(fig, use_container_width=True)
+            
+            # Risk intervention modeling
+            st.subheader("Intervention Modeling")
+            
+            intervention_options = st.selectbox(
+                "Select an intervention to model its impact:",
+                [
+                    "Reduce daily gaming by 1 hour",
+                    "Limit late night gaming sessions",
+                    "Increase physical activity",
+                    "Improve sleep schedule",
+                    "No intervention"
+                ]
+            )
+            
+            if intervention_options != "No intervention":
+                # Create a modified projection with intervention
+                intervention_data = projection_data.copy()
+                
+                # Apply intervention effect (reduce risk progressively)
+                future_indices = intervention_data['Type'] == 'Projected'
+                
+                # Different effects for different interventions
+                if intervention_options == "Reduce daily gaming by 1 hour":
+                    effect_strength = 0.6
+                elif intervention_options == "Limit late night gaming sessions":
+                    effect_strength = 0.4
+                elif intervention_options == "Increase physical activity":
+                    effect_strength = 0.5
+                elif intervention_options == "Improve sleep schedule":
+                    effect_strength = 0.45
+                else:
+                    effect_strength = 0
+                
+                # Apply effect (stronger effect over time)
+                days = range(len(intervention_data[future_indices]))
+                effect = [min(effect_strength * 3, effect_strength * (d/5)) for d in days]
+                intervention_data.loc[future_indices, 'Risk'] = intervention_data.loc[future_indices, 'Risk'] - effect
+                
+                # Create comparison chart
+                fig = px.line(projection_data, x='Date', y='Risk',
+                            title="Impact of Intervention on Risk Projection",
+                            labels={'Risk': 'Risk Score (0-100)'},
+                            color_discrete_sequence=['gray'])
+                
+                fig.add_scatter(
+                    x=intervention_data['Date'][future_indices],
+                    y=intervention_data['Risk'][future_indices],
+                    mode='lines+markers',
+                    name='With Intervention',
+                    line=dict(color='green', width=3)
+                )
+                
+                # Add today marker
+                fig.add_vline(x=today_data['Date'], line_dash="dash", line_color="green")
+                fig.add_annotation(
+                    x=today_data['Date'],
+                    y=max(projection_data['Risk']) * 0.9,
+                    text="Today",
+                    showarrow=False,
+                    font=dict(color="green", size=12)
+                )
+                
+                fig.add_annotation(
+                    x=intervention_data['Date'].iloc[-1],
+                    y=intervention_data['Risk'].iloc[-1],
+                    text=f"Projected reduction: {effect_strength * 3:.1f} points",
+                    showarrow=True,
+                    font=dict(color="green")
+                )
+                
+                st.plotly_chart(fig, use_container_width=True)
+                
+                # Display recommendation based on intervention
+                st.subheader("Intervention Strategy")
+                
+                if intervention_options == "Reduce daily gaming by 1 hour":
+                    st.markdown("""
+                    ### Daily Gaming Reduction Plan
+                    
+                    1. **Set Clear Time Limits**
+                       - Use gaming platform time controls
+                       - Set alarms to signal when gaming time is up
+                       
+                    2. **Gradual Reduction**
+                       - Reduce gaming time by 15 minutes per day
+                       - Reach your goal over a 2-week period
+                       
+                    3. **Alternative Activities**
+                       - Plan specific activities to replace gaming time
+                       - Consider physical activities, reading, or social interactions
+                    """)
+                
+                elif intervention_options == "Limit late night gaming sessions":
+                    st.markdown("""
+                    ### Late Night Gaming Reduction Plan
+                    
+                    1. **Establish a Gaming Curfew**
+                       - Set a firm cut-off time (e.g., 9 PM or 10 PM)
+                       - Use apps or router settings to enforce if needed
+                       
+                    2. **Create a Pre-Sleep Routine**
+                       - Develop a 30-minute wind-down routine
+                       - Avoid screens and bright lights before bed
+                       
+                    3. **Morning Alternative**
+                       - Consider shifting some gaming time to morning hours
+                       - Set a reasonable wake-up time to maintain sleep schedule
+                    """)
+                
+                elif intervention_options == "Increase physical activity":
+                    st.markdown("""
+                    ### Physical Activity Increase Plan
+                    
+                    1. **Start Small**
+                       - Begin with 10-15 minute exercise sessions
+                       - Gradually increase to 30+ minutes per day
+                       
+                    2. **Find Activities You Enjoy**
+                       - Consider activities similar to games you enjoy
+                       - Try sports, hiking, running, or cycling
+                       
+                    3. **Exercise Game Integration**
+                       - Consider VR fitness games or exergaming
+                       - Use fitness apps with gamification elements
+                    """)
+                
+                elif intervention_options == "Improve sleep schedule":
+                    st.markdown("""
+                    ### Sleep Improvement Plan
+                    
+                    1. **Consistent Sleep Schedule**
+                       - Go to bed and wake up at the same time daily
+                       - Aim for 7-9 hours of sleep per night
+                       
+                    2. **Pre-Sleep Routine**
+                       - Avoid screens 1 hour before bed
+                       - Consider reading, meditation, or light stretching
+                       
+                    3. **Sleep Environment Optimization**
+                       - Keep your bedroom cool, dark, and quiet
+                       - Remove gaming devices from the bedroom
+                    """)
+                
+            # Allow saving the assessment and results
+            st.subheader("Save Assessment Results")
+            
+            if st.button("Save Current Assessment"):
+                # In a real app, this would save to a database
+                assessment_timestamp = pd.Timestamp.now()
+                
+                # Get relevant metrics
+                cur_risk = today_data['Risk']
+                
+                # Save to session state for now (in a real app, save to DB)
+                if 'saved_assessments' not in st.session_state:
+                    st.session_state.saved_assessments = []
+                
+                st.session_state.saved_assessments.append({
+                    'date': assessment_timestamp,
+                    'risk_score': cur_risk,
+                    'user_data': st.session_state.user_data.copy()
+                })
+                
+                st.success(f"Assessment saved! You have {len(st.session_state.saved_assessments)} saved assessments.")
+
+with tab3:
     st.header("Train Addiction Risk Model")
     st.markdown("""
     Train a custom model using your own data or use our example dataset.
@@ -225,7 +467,7 @@ with tab2:
             st.write("Data Summary")
             st.dataframe(st.session_state.training_data.describe())
 
-with tab3:
+with tab4:
     st.header("Understanding Gaming Addiction")
     
     st.subheader("What is Gaming Addiction?")
@@ -275,5 +517,5 @@ with tab3:
         - Peer influence
         """)
 
-with tab4:
+with tab5:
     display_educational_resources()
