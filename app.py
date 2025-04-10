@@ -18,6 +18,9 @@ st.set_page_config(
     layout="wide"
 )
 
+# Debug message
+st.sidebar.success("Application is running successfully!")
+
 # Initialize session state variables if they don't exist
 if 'model' not in st.session_state:
     st.session_state.model = None
